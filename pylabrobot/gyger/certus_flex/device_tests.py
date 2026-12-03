@@ -178,6 +178,23 @@ class CertusFlexTests(unittest.IsolatedAsyncioTestCase):
     self.inco.call.assert_awaited_once_with(PRESSURE + ".Cmd.Discharge")
     self.inco.put_number.assert_awaited_once_with(PRESSURE + ".Prop.SetPressure", 0)
 
+  async def test_manual_open_then_close(self) -> None:
+    valve = VALVE.replace("Valve1", "Valve5")
+    self.numbers(
+      {valve + ".Prop.State": [4], HEAD + ".Prop.State": [4], HEAD + ".Prop.SyncValves": [2]}
+    )
+    await self.device.valves[4].open()
+    self.inco.call.assert_awaited_once_with(valve + ".Cmd.OpenValve")
+    await self.device.valves[4].close()
+    self.assertEqual(
+      self.inco.call.await_args_list,
+      [
+        call(valve + ".Cmd.OpenValve"),
+        call(valve + ".Cmd.CloseValve"),
+        call(HEAD + ".Cmd.SyncValves"),
+      ],
+    )
+
   async def test_timed_pulse_uses_microseconds_and_completion_barrier(self) -> None:
     self.numbers(
       {path + ".Prop.State": [4.0] for path in (ROOT, POSITION, PRESSURE, HEAD, VALVE)}

@@ -228,6 +228,7 @@ off=1, wait=2, on=3, ready=4, busy=5, error=6. The coordinator state is
 | Pulse | `ValveN.Cmd.Dispens(microseconds:d)` |
 | Prime | `ValveN.Cmd.Prime(microseconds:d)`; bounded by `ValveN.Prop.PrimeTimeout` |
 | Purge | `ValveN.Cmd.Purge(total_open_microseconds:d,pulse_microseconds:d[,wait_microseconds:d])` |
+| Manual open until explicitly closed | `ValveN.Cmd.OpenValve()` |
 | Close valve | `ValveN.Cmd.CloseValve()` |
 | Await pulses | Set `Head.Prop.SyncValves` to 0, call `Head.Cmd.SyncValves()`, poll flag > 0 |
 

@@ -81,6 +81,15 @@ class CertusValve:
     """Read this valve's module state."""
     return await self._device._state(self._path)
 
+  async def open(self) -> None:
+    """Request a latched manual opening at the current position until explicitly closed.
+
+    Returns on the OpenValve command reply. A lost connection does not close the valve.
+    """
+    async with self._device._operation_lock:
+      await self._device._require_ready(self._path)
+      await self._device._inco.call(self._path + ".Cmd.OpenValve")
+
   async def close(self) -> None:
     """Close the valve and wait for its command to finish."""
     async with self._device._operation_lock:
