@@ -933,7 +933,8 @@ class CertusFlex:
     Consecutive valves are queued before one barrier; simultaneous edges are not
     guaranteed. Park and pressure discharge remain explicit.
     Set traverse_at_height only when the entire nozzle path clears the mounted plate
-    at dose Z. Adjacent wells on the same valves can then share a single descent.
+    at the registered dose heights. After entry, travel directly between all group
+    targets and finish at the last dose position. An explicit pause uses clearance.
     """
     if not isinstance(traverse_at_height, bool):
       raise ValueError("traverse_at_height must be a boolean")
@@ -976,9 +977,7 @@ class CertusFlex:
             completed_doses=run.progress.completed_doses + len(group),
             uncertain_group=None,
           )
-          at_height = (
-            traverse_at_height and not run.pause_requested and plan.can_traverse_at_height(index)
-          )
+          at_height = traverse_at_height and not run.pause_requested
           if not at_height:
             await self._move("MoveXYZ", target[0], target[1], plan.registration.clearance, profile)
         run._check_abort()

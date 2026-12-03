@@ -355,14 +355,16 @@ zero-based. Orders are `given`, `row`, `column`, `snake_row`, and `snake_column`
 Consecutive requests with distinct channels at a common stage position are queued
 before a shared valve barrier. This permits controller concurrency without
 promising simultaneous pulse edges. Other requests retain their specified order.
-On success the head is raised at the final XY position. Park and pressure discharge
+By default the head rises to clearance at the final XY position. Park and pressure discharge
 are explicit. A failed group is stopped best-effort and never automatically repeated.
 
-For a lidless plate whose rims clear all nozzles at dose height,
-`execute_plan(plan, traverse_at_height=True, speed="medium")` keeps Z fixed
-between successive groups one row or column pitch apart at the same Z and using
-the same valve set. Each move finishes and its position is checked before dosing.
-Other transitions and pause boundaries use the registered clearance height.
+For a lidless plate whose rims clear all nozzles along the complete path,
+`execute_plan(plan, traverse_at_height=True, speed="medium")` approaches the first
+target at clearance, then moves directly between registered XYZ targets in plan
+order. Skipped wells, diagonals, and channel changes all use direct travel.
+Z stays fixed when target heights match and follows the next channel’s registered
+dose height when they differ. Each move is verified before dosing. An explicit
+pause retracts to clearance. A completed run leaves the head at the last dose position.
 
 For commissioning, steps may specify `duration` instead of `volume`; these timed
 plans cannot check physical filled volume. Do not supply both quantities. Rebuild

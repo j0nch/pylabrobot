@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from ._inco_udp import IncoUDP
 from .device import CertusFlex, CertusFlexError
+from .geometry import PlateRegistration
 from .geometry_tests import registration
 from .plans import DispenseStep
 from .run import RunAborted, RunControl
@@ -59,8 +60,31 @@ class RunTests(unittest.IsolatedAsyncioTestCase):
     with self.assertRaises(ValueError):
       await self.device.execute_plan(self.plan, control=control)
 
-  async def test_adjacent_wells_share_height_and_finish_at_clearance(self) -> None:
+  async def test_direct_travel_reaches_each_target_and_finishes_at_last_dose_z(self) -> None:
+    """Check entry, a skipped well, diagonal travel, a channel change, and final position."""
     reg = self.plan.registration
+    # A different nozzle height must still use its own registered dispense Z.
+    offsets = list(reg.valve_offsets)
+    x, y, z = offsets[2]
+    offsets[2] = (x, y, z + 1)
+    reg = PlateRegistration(
+      reg.plate,
+      first_well=reg.first_well,
+      valve_offsets=tuple(offsets),
+      height=reg.height,
+      clearance=reg.clearance,
+      bounds=reg.bounds,
+      serial_number=reg.serial_number,
+      head=reg.head,
+    )
+    plan = self.device.plan_dispense(
+      reg,
+      [
+        DispenseStep(reg.plate.get_item(well), channel, duration=0.001)
+        for well, channel in (("B2", 1), ("B4", 1), ("C3", 1), ("A1", 2))
+      ],
+    )
+    targets = [group[0].position for group in plan.groups]
     current = (-62.0, 30.0, reg.clearance)
 
     async def move(command, x, y, z, profile):
@@ -77,37 +101,22 @@ class RunTests(unittest.IsolatedAsyncioTestCase):
     self.move_registered.side_effect = registered
     with patch.object(self.device, "get_position", new_callable=AsyncMock) as position:
       position.side_effect = lambda: current
-      count = await self.device.execute_plan(self.plan, speed="medium", traverse_at_height=True)
-    self.assertEqual(count, 2)
-    first, second = (g[0].position for g in self.plan.groups)
+      count = await self.device.execute_plan(plan, speed="medium", traverse_at_height=True)
+    self.assertEqual(count, len(targets))
     self.assertEqual(
       [c.args[1:4] for c in self.move.await_args_list],
-      [
-        (-62.0, 30.0, reg.clearance),
-        (*first[:2], reg.clearance),
-        first,
-        second,
-        (*second[:2], reg.clearance),
-      ],
+      [(-62.0, 30.0, reg.clearance), (*targets[0][:2], reg.clearance), *targets],
     )
-    self.assertEqual(self.sync_valves.await_count, 2)
+    self.assertEqual(self.sync_valves.await_count, len(targets))
 
-  async def test_level_travel_raises_for_gaps_diagonals_and_valve_changes(self) -> None:
-    reg = self.plan.registration
-    for well, channel in (("B4", 1), ("C3", 1), ("C3", 2)):
-      with self.subTest(well=well, channel=channel):
-        self.move_registered.reset_mock()
-        self.move.reset_mock()
-        plan = self.device.plan_dispense(
-          reg,
-          [
-            self.plan.groups[0][0].step,
-            DispenseStep(reg.plate.get_item(well), channel, duration=0.001),
-          ],
-        )
-        await self.device.execute_plan(plan, traverse_at_height=True)
-        self.assertEqual(self.move_registered.await_count, 2)
-        self.assertEqual([c.args[3] for c in self.move.await_args_list], [reg.clearance] * 2)
+  async def test_default_travel_raises_after_every_group(self) -> None:
+    """The clearance mode retracts after the final dose as well."""
+    await self.device.execute_plan(self.plan)
+    self.assertEqual(self.move_registered.await_count, len(self.plan.groups))
+    self.assertEqual(
+      [c.args[1:4] for c in self.move.await_args_list],
+      [(*group[0].position[:2], self.plan.registration.clearance) for group in self.plan.groups],
+    )
 
   async def test_level_travel_raises_for_pause(self) -> None:
     run = RunControl()
