@@ -660,6 +660,11 @@ class CertusFlex:
       raise ValueError("Plate registration belongs to another dispenser or head")
     await self.validate_head()
 
+  async def _verify_position(self, target: Position) -> None:
+    actual = await self.get_position()
+    if not all(abs(a - b) <= 0.05 for a, b in zip(actual, target)):
+      raise CertusFlexError(f"Position {actual} does not match target {target}")
+
   async def _move_registered(
     self,
     registration: PlateRegistration,
@@ -675,9 +680,7 @@ class CertusFlex:
     await self._move("MoveXYZ", *high, profile)
     await self._move("MoveXYZ", target[0], target[1], registration.clearance, profile)
     await self._move("MoveXYZ", *target, profile)
-    actual = await self.get_position()
-    if any(abs(a - b) > 0.05 for a, b in zip(actual, target)):
-      raise CertusFlexError(f"Position {actual} does not match target {target}")
+    await self._verify_position(target)
 
   async def move_to_well(
     self,
@@ -907,7 +910,12 @@ class CertusFlex:
     return tuple(faults)
 
   async def execute_plan(
-    self, plan: DispensePlan, *, speed: Speed = "slow", control: Optional[RunControl] = None
+    self,
+    plan: DispensePlan,
+    *,
+    speed: Speed = "slow",
+    control: Optional[RunControl] = None,
+    traverse_at_height: bool = False,
   ) -> int:
     """Execute grouped requests and return the number of confirmed doses.
 
@@ -915,7 +923,11 @@ class CertusFlex:
     runs cannot resume. The progress snapshot identifies an unconfirmed group.
     Consecutive valves are queued before one barrier; simultaneous edges are not
     guaranteed. Park and pressure discharge remain explicit.
+    Set traverse_at_height only when the entire nozzle path clears the mounted plate
+    at dose Z. Adjacent wells on the same valves can then share a single descent.
     """
+    if not isinstance(traverse_at_height, bool):
+      raise ValueError("traverse_at_height must be a boolean")
     profile = _speed(speed)
     run = RunControl() if control is None else control
     channels = sorted({p.step.channel for group in plan.groups for p in group})
@@ -925,9 +937,17 @@ class CertusFlex:
       try:
         if plan.groups:
           await self._check_plan(plan)
+        at_height = False
         for index, group in enumerate(plan.groups):
           await run._boundary()
-          await self._move_registered(plan.registration, group[0].position, profile)
+          target = group[0].position
+          if at_height:
+            # The preceding group ended at a verified position under this motion lock.
+            plan.registration.bounds.check(target)
+            await self._move("MoveXYZ", *target, profile)
+            await self._verify_position(target)
+          else:
+            await self._move_registered(plan.registration, target, profile)
           run._check_abort()
           for item in group:
             await self.valves[item.step.channel]._require_ready()
@@ -947,13 +967,11 @@ class CertusFlex:
             completed_doses=run.progress.completed_doses + len(group),
             uncertain_group=None,
           )
-          await self._move(
-            "MoveXYZ",
-            group[0].position[0],
-            group[0].position[1],
-            plan.registration.clearance,
-            profile,
+          at_height = (
+            traverse_at_height and not run.pause_requested and plan.can_traverse_at_height(index)
           )
+          if not at_height:
+            await self._move("MoveXYZ", target[0], target[1], plan.registration.clearance, profile)
         run._check_abort()
         run._update(state="completed")
       except BaseException as exc:

@@ -357,6 +357,12 @@ promising simultaneous pulse edges. Other requests retain their specified order.
 On success the head is raised at the final XY position. Park and pressure discharge
 are explicit. A failed group is stopped best-effort and never automatically repeated.
 
+For a lidless plate whose rims clear all nozzles at dose height,
+`execute_plan(plan, traverse_at_height=True, speed="medium")` keeps Z fixed
+between successive groups one row or column pitch apart at the same Z and using
+the same valve set. Each move finishes and its position is checked before dosing.
+Other transitions and pause boundaries use the registered clearance height.
+
 For commissioning, steps may specify `duration` instead of `volume`; these timed
 plans cannot check physical filled volume. Do not supply both quantities. Rebuild
 plans after changing calibration or plate geometry.

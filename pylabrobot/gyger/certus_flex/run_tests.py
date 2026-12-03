@@ -59,6 +59,79 @@ class RunTests(unittest.IsolatedAsyncioTestCase):
     with self.assertRaises(ValueError):
       await self.device.execute_plan(self.plan, control=control)
 
+  async def test_adjacent_wells_share_height_and_finish_at_clearance(self) -> None:
+    reg = self.plan.registration
+    current = (-62.0, 30.0, reg.clearance)
+
+    async def move(command, x, y, z, profile):
+      nonlocal current
+      self.assertEqual((command, profile), ("MoveXYZ", "Medium"))
+      reg.bounds.check((x, y, z))
+      current = (x, y, z)
+
+    self.move.side_effect = move
+
+    async def registered(*args):
+      await CertusFlex._move_registered(self.device, *args)
+
+    self.move_registered.side_effect = registered
+    with patch.object(self.device, "get_position", new_callable=AsyncMock) as position:
+      position.side_effect = lambda: current
+      count = await self.device.execute_plan(self.plan, speed="medium", traverse_at_height=True)
+    self.assertEqual(count, 2)
+    first, second = (g[0].position for g in self.plan.groups)
+    self.assertEqual(
+      [c.args[1:4] for c in self.move.await_args_list],
+      [
+        (-62.0, 30.0, reg.clearance),
+        (*first[:2], reg.clearance),
+        first,
+        second,
+        (*second[:2], reg.clearance),
+      ],
+    )
+    self.assertEqual(self.sync_valves.await_count, 2)
+
+  async def test_level_travel_raises_for_gaps_diagonals_and_valve_changes(self) -> None:
+    reg = self.plan.registration
+    for well, channel in (("B4", 1), ("C3", 1), ("C3", 2)):
+      with self.subTest(well=well, channel=channel):
+        self.move_registered.reset_mock()
+        self.move.reset_mock()
+        plan = self.device.plan_dispense(
+          reg,
+          [
+            self.plan.groups[0][0].step,
+            DispenseStep(reg.plate.get_item(well), channel, duration=0.001),
+          ],
+        )
+        await self.device.execute_plan(plan, traverse_at_height=True)
+        self.assertEqual(self.move_registered.await_count, 2)
+        self.assertEqual([c.args[3] for c in self.move.await_args_list], [reg.clearance] * 2)
+
+  async def test_level_travel_raises_for_pause(self) -> None:
+    run = RunControl()
+
+    async def pause_once():
+      if run.progress.completed_groups == 0:
+        run.pause()
+
+    self.sync_valves.side_effect = pause_once
+    task = asyncio.create_task(
+      self.device.execute_plan(self.plan, control=run, traverse_at_height=True)
+    )
+    await asyncio.wait_for(run.wait_paused(), 1)
+    self.assertEqual(self.move.await_args.args[3], self.plan.registration.clearance)
+    run.resume()
+    self.assertEqual(await asyncio.wait_for(task, 1), 2)
+    self.assertEqual(self.move_registered.await_count, 2)
+
+  async def test_level_travel_checks_position_before_next_dose(self) -> None:
+    with patch.object(self.device, "get_position", new_callable=AsyncMock, return_value=(0, 0, 0)):
+      with self.assertRaisesRegex(CertusFlexError, "does not match target"):
+        await self.device.execute_plan(self.plan, traverse_at_height=True)
+    self.assertEqual(self.sync_valves.await_count, 1)
+
   async def test_abort_during_motion_prevents_dose_and_further_motion(self) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
 

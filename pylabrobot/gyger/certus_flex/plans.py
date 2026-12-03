@@ -102,6 +102,21 @@ class DispensePlan:
     """Number of physical valve doses, including repeats."""
     return sum(len(group) for group in self.groups)
 
+  def can_traverse_at_height(self, index: int) -> bool:
+    """Whether the next group is one axial well pitch away on the same valves and Z."""
+    if index + 1 >= len(self.groups):
+      return False
+    current, following = self.groups[index : index + 2]
+    if {p.step.channel for p in current} != {p.step.channel for p in following}:
+      return False
+    x, y, z = current[0].position
+    nx, ny, nz = following[0].position
+    plate = self.registration.plate
+    return z == nz and (
+      (y == ny and math.isclose(abs(nx - x), plate.item_dx, abs_tol=0.001))
+      or (x == nx and math.isclose(abs(ny - y), plate.item_dy, abs_tol=0.001))
+    )
+
 
 def ordered_steps(
   steps: Sequence[DispenseStep], registration: PlateRegistration, order: Order

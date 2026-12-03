@@ -44,6 +44,11 @@ class RunControl:
     """Return an immutable snapshot suitable for a progress display."""
     return self._progress
 
+  @property
+  def pause_requested(self) -> bool:
+    """Whether the next group boundary must be reached at clearance and held."""
+    return not self._resume.is_set()
+
   def _update(self, **changes) -> None:
     """Publish a progress snapshot without calling user code inside hardware operations."""
     self._progress = replace(self._progress, **changes)
